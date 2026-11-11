@@ -17,6 +17,7 @@ import (
 
 	"controlplane/internal/cache"
 	model "controlplane/internal/model/auth"
+	"controlplane/internal/security"
 )
 
 // ErrOAuthDomainNotAllowed is returned by AuthenticateOrCreateUser when a
@@ -177,11 +178,9 @@ func (s *OAuthService) AuthenticateOrCreateUser(ctx context.Context, provider *m
 				Username: username,
 				IsActive: false,
 				// Sentinel: no valid hash will ever match this, so password login is
-				// closed until the user sets a real password (forced below via
-				// ForcePasswordReset, reusing the same /password/change/ flow admins
-				// use to force a reset).
-				Password:           "!unusable",
-				ForcePasswordReset: true,
+				// closed until the user sets a real password. They aren't forced to
+				// at login; the secret-reveal step-up prompts for one on demand.
+				Password: security.UnusablePassword,
 			}
 			if err := s.users.Create(ctx, user); err != nil {
 				return nil, nil, err

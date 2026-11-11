@@ -19,6 +19,16 @@ import (
 	"golang.org/x/crypto/pbkdf2"
 )
 
+// UnusablePassword is the stored sentinel for accounts that have no password
+// yet (e.g. auto-provisioned via SSO). No hash verification can ever match it.
+const UnusablePassword = "!unusable"
+
+// HasUsablePassword reports whether encoded is a real password hash rather
+// than the UnusablePassword sentinel.
+func HasUsablePassword(encoded string) bool {
+	return encoded != "" && encoded != UnusablePassword
+}
+
 const (
 	algorithm = "pbkdf2_sha256"
 
@@ -83,6 +93,9 @@ func IsLegacyHash(encoded string) bool {
 // produced by either this package's argon2id HashPassword or the legacy
 // PBKDF2 format.
 func VerifyPassword(password, encoded string) bool {
+	if !HasUsablePassword(encoded) {
+		return false
+	}
 	if strings.HasPrefix(encoded, argon2idPrefix+"$") {
 		return verifyArgon2id(password, encoded)
 	}

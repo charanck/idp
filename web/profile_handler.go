@@ -10,6 +10,7 @@ import (
 
 	"controlplane/internal/auth"
 	authmodel "controlplane/internal/model/auth"
+	"controlplane/internal/security"
 	"controlplane/web/template/pages"
 )
 
@@ -37,7 +38,7 @@ func (h *ProfileHandler) Show(c echo.Context) error {
 		return pages.Profile(flashes(c), navUser(c), pages.ProfileData{
 			CSRFToken: csrfToken(c),
 			Username:  user.Username, FirstName: user.FirstName, LastName: user.LastName, Email: user.Email,
-			Password: pages.PasswordChangeData{CSRFToken: csrfToken(c)},
+			Password: pages.PasswordChangeData{CSRFToken: csrfToken(c), NoPassword: !security.HasUsablePassword(user.Password)},
 		}).Render(c.Request().Context(), c.Response())
 	}
 
@@ -50,7 +51,7 @@ func (h *ProfileHandler) Show(c echo.Context) error {
 			CSRFToken: csrfToken(c),
 			Username:  username, FirstName: firstName, LastName: lastName, Email: user.Email,
 			ProfileError: "Username is required.",
-			Password:     pages.PasswordChangeData{CSRFToken: csrfToken(c)},
+			Password:     pages.PasswordChangeData{CSRFToken: csrfToken(c), NoPassword: !security.HasUsablePassword(user.Password)},
 		}).Render(c.Request().Context(), c.Response())
 	}
 

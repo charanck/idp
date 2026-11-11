@@ -178,9 +178,9 @@ granular permission. "Hide" re-masks the value client-side with no server round 
 re-masking needs no authorization.
 
 OAuth-provisioned users are created with an unusable password sentinel
-(`internal/auth/oauth_service.go`), so they're forced through `/password/change/` (reusing the
-existing admin-forced-reset flow, `User.ForcePasswordReset`) on their first login before they can
-reveal a secret or do anything else requiring password verification. The password they set there
-also becomes valid for direct (non-SSO) login going forward; deployments that need to keep OAuth
+(`security.UnusablePassword`, set in `internal/auth/oauth_service.go`) and are *not* forced to reset
+at login. Only when they click Reveal on a secret does the prompt explain that they signed in with
+SSO and need a password, linking to `/password/change/?next=/configs/` (no current password is asked
+for, since they have none). The password they set there also becomes valid for direct (non-SSO) login going forward; deployments that need to keep OAuth
 users SSO-only should enable `Policy.SSOOnly`, which rejects password-based login regardless of
 whether a user has set one.

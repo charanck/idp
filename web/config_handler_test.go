@@ -133,8 +133,9 @@ func TestConfigRevealHandler_GetRendersPasswordPrompt(t *testing.T) {
 	})
 	id := entry.ID.String()
 
+	user := &authmodel.User{ID: uuid.New(), Email: "dev@example.com", Password: "pbkdf2_sha256$1$salt$hash"}
 	rec := callHandlerWithParams(t, store, http.MethodGet, "/configs/"+id+"/reveal/",
-		map[string]string{"id": id}, nil, nil, h.Reveal)
+		map[string]string{"id": id}, nil, user, h.Reveal)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
@@ -144,6 +145,46 @@ func TestConfigRevealHandler_GetRendersPasswordPrompt(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "password") {
 		t.Fatalf("expected a password prompt, body=%s", rec.Body.String())
+	}
+}
+
+// An SSO-provisioned user has no password yet: Reveal must explain that and
+// point at the set-password page instead of asking for one they don't have,
+// on both GET and POST, without leaking the value or logging a read.
+func TestConfigRevealHandler_SSOUserWithoutPasswordIsToldToSetOne(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			store := newSessionStore(t)
+			configs, _, _, activity, h := newConfigHandlerFixture()
+
+			user := &authmodel.User{ID: uuid.New(), Email: "sso@example.com", Password: security.UnusablePassword}
+			entry := configs.put(configmodel.ConfigEntry{
+				Key: "K", IsSecret: true, Value: "top-secret",
+				Application: configmodel.Application{Name: "a"}, Environment: configmodel.Environment{Name: "e"},
+			})
+			id := entry.ID.String()
+
+			var form url.Values
+			if method == http.MethodPost {
+				form = url.Values{"password": {security.UnusablePassword}}
+			}
+			rec := callHandlerWithParams(t, store, method, "/configs/"+id+"/reveal/",
+				map[string]string{"id": id}, form, user, h.Reveal)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			body := rec.Body.String()
+			if strings.Contains(body, "top-secret") {
+				t.Fatal("must not leak the secret value")
+			}
+			if !strings.Contains(body, "haven't set a password") || !strings.Contains(body, "/password/change/?next=/configs/") {
+				t.Fatalf("expected set-a-password explanation and link, body=%s", body)
+			}
+			if activity.count() != 0 {
+				t.Fatalf("activity.count() = %d, want 0", activity.count())
+			}
+		})
 	}
 }
 

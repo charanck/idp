@@ -148,8 +148,8 @@ func TestAuthenticateOrCreateUser_AutoCreatesUserWhenAllowed(t *testing.T) {
 	if user.Password != "!unusable" {
 		t.Fatalf("expected an unusable password, got %q", user.Password)
 	}
-	if !user.ForcePasswordReset {
-		t.Fatal("expected new OAuth-created user to be forced to set a real password")
+	if user.ForcePasswordReset {
+		t.Fatal("new OAuth-created user must not be forced to reset at login; a password is only requested when revealing a secret")
 	}
 	if user.IsActive {
 		t.Fatal("expected new OAuth-created user to be inactive")

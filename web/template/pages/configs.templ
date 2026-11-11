@@ -27,6 +27,10 @@ type SecretRevealPromptData struct {
 	ConfigID  string
 	CSRFToken string
 	Error     string
+	// NeedsPassword is set for accounts with no password yet (SSO-provisioned):
+	// instead of the password field, explain why one is needed and link to
+	// the set-password page.
+	NeedsPassword bool
 }
 
 // SecretRevealPrompt is the inline password step-up form swapped into a
@@ -35,6 +39,12 @@ type SecretRevealPromptData struct {
 // decrypts the value with the existing master-key-backed flow - the
 // password is a re-authentication gate, never a second encryption key.
 templ SecretRevealPrompt(data SecretRevealPromptData) {
+	if data.NeedsPassword {
+		<div class="secret-reveal-form">
+			<div class="alert alert-info">You signed in with SSO and haven't set a password. Set one to reveal secret values - it's only used to re-confirm it's you, and you'll return here afterwards.</div>
+			<a href="/password/change/?next=/configs/" class="btn-sm secondary" role="button">Set a password</a>
+		</div>
+	} else {
 	<form
 		class="secret-reveal-form"
 		hx-post={ "/configs/" + data.ConfigID + "/reveal/" }
@@ -48,6 +58,7 @@ templ SecretRevealPrompt(data SecretRevealPromptData) {
 			<div class="alert alert-danger">{ data.Error }</div>
 		}
 	</form>
+	}
 }
 
 type SecretRevealedValueData struct {

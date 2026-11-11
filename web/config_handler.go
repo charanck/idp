@@ -462,13 +462,19 @@ func (h *ConfigHandler) Reveal(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound)
 	}
 
+	user := CurrentUser(c)
+	if !security.HasUsablePassword(user.Password) {
+		return pages.SecretRevealPrompt(pages.SecretRevealPromptData{
+			ConfigID: id.String(), CSRFToken: csrfToken(c), NeedsPassword: true,
+		}).Render(c.Request().Context(), c.Response())
+	}
+
 	if c.Request().Method == http.MethodGet {
 		return pages.SecretRevealPrompt(pages.SecretRevealPromptData{
 			ConfigID: id.String(), CSRFToken: csrfToken(c),
 		}).Render(c.Request().Context(), c.Response())
 	}
 
-	user := CurrentUser(c)
 	window := time.Duration(h.revealRateLimitWindowSeconds) * time.Second
 	limited, err := h.limiter.IsRateLimited(c.Request().Context(), "secret-reveal", user.ID.String(), h.revealRateLimit, window)
 	if err != nil {

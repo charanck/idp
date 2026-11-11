@@ -10,6 +10,7 @@ import (
 	"golang.org/x/oauth2"
 
 	authmodel "controlplane/internal/model/auth"
+	"controlplane/internal/security"
 	"controlplane/internal/session"
 	"controlplane/web"
 )
@@ -97,10 +98,9 @@ func TestOAuthCallbackHandler_MissingCodeRedirectsToLogin(t *testing.T) {
 }
 
 // TestOAuthCallbackHandler_ForcePasswordResetRedirectsToPasswordChange pins
-// down that a freshly-provisioned OAuth user (Password: "!unusable",
-// ForcePasswordReset: true) is routed through the same forced-reset flow
-// admins use, rather than straight to the dashboard, so they set a real
-// password before anything requiring one (e.g. revealing a secret) works.
+// down that an admin-forced reset still routes an OAuth login through
+// /password/change/. A freshly SSO-provisioned user is no longer forced; see
+// TestOAuthCallbackHandler_NewSSOUserIsNotSentToPasswordChange.
 func TestOAuthCallbackHandler_ForcePasswordResetRedirectsToPasswordChange(t *testing.T) {
 	store := newSessionStore(t)
 	provider := &authmodel.OAuthProvider{ID: uuid.New(), Name: "Google"}
@@ -129,6 +129,39 @@ func TestOAuthCallbackHandler_ForcePasswordResetRedirectsToPasswordChange(t *tes
 	}
 	if got := rec.Header().Get("Location"); got != "/password/change/" {
 		t.Fatalf("Location = %q, want /password/change/", got)
+	}
+}
+
+// A new SSO user (unusable password, not force-reset) lands on the normal
+// post-login page; a password is only requested later, on secret reveal.
+func TestOAuthCallbackHandler_NewSSOUserIsNotSentToPasswordChange(t *testing.T) {
+	store := newSessionStore(t)
+	provider := &authmodel.OAuthProvider{ID: uuid.New(), Name: "Google"}
+	user := &authmodel.User{ID: uuid.New(), Email: "new@example.com", IsActive: true, Password: security.UnusablePassword}
+	flow := &fakeOAuthFlow{provider: provider, activeProvider: provider, token: &oauth2.Token{AccessToken: "tok"}, userInfo: map[string]any{}, user: user}
+	h := web.NewOAuthLoginHandler(flow, newFakeAuthStore(), &fakeActivityRecorder{}, "")
+
+	id := provider.ID.String()
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/oauth/callback/"+id+"/?code=abc&state=abc123", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues(id)
+
+	handler := store.Middleware()(func(c echo.Context) error {
+		session.FromContext(c).Set("oauth_state_"+id, "abc123")
+		return h.Callback(c)
+	})
+	if err := handler(c); err != nil {
+		e.HTTPErrorHandler(err, c)
+	}
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusFound, rec.Body.String())
+	}
+	if got := rec.Header().Get("Location"); got == "/password/change/" {
+		t.Fatalf("new SSO user must not be redirected to %s", got)
 	}
 }
 

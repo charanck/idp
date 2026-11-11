@@ -226,10 +226,12 @@ func (h *AuthHandler) Logout(c echo.Context) error {
 func (h *AuthHandler) PasswordChange(c echo.Context) error {
 	user := CurrentUser(c)
 	forceReset := user.ForcePasswordReset
+	noPassword := !security.HasUsablePassword(user.Password)
+	next := safeNext(c, c.FormValue("next"), h.cookieDomain)
 
 	if c.Request().Method == http.MethodGet {
 		return pages.PasswordChange(flashes(c), navUser(c), pages.PasswordChangeData{
-			CSRFToken: csrfToken(c), ForceReset: forceReset,
+			CSRFToken: csrfToken(c), ForceReset: forceReset, NoPassword: noPassword, Next: next,
 		}).Render(c.Request().Context(), c.Response())
 	}
 
@@ -243,7 +245,7 @@ func (h *AuthHandler) PasswordChange(c echo.Context) error {
 	}
 
 	var errs []string
-	if !forceReset && !security.VerifyPassword(oldPassword, user.Password) {
+	if !forceReset && !noPassword && !security.VerifyPassword(oldPassword, user.Password) {
 		errs = append(errs, "Current password is incorrect.")
 	}
 	if newPassword1 != newPassword2 {
@@ -255,7 +257,7 @@ func (h *AuthHandler) PasswordChange(c echo.Context) error {
 
 	if len(errs) > 0 {
 		return pages.PasswordChange(flashes(c), navUser(c), pages.PasswordChangeData{
-			CSRFToken: csrfToken(c), ForceReset: forceReset, Errors: errs,
+			CSRFToken: csrfToken(c), ForceReset: forceReset, NoPassword: noPassword, Next: next, Errors: errs,
 		}).Render(c.Request().Context(), c.Response())
 	}
 
@@ -268,6 +270,9 @@ func (h *AuthHandler) PasswordChange(c echo.Context) error {
 	}
 
 	AddFlash(c, "success", "Your password has been changed.")
+	if next != "" {
+		return c.Redirect(http.StatusFound, next)
+	}
 	return c.Redirect(http.StatusFound, "/profile/")
 }
 
