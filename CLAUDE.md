@@ -63,7 +63,7 @@ Required env vars (see `docs/configuration.md` for the full list): `MASTER_ENCRY
 auto-generated fallback — a missing key is a fatal error in every environment), `DB_*`
 (Postgres — required, no SQLite support), `REDIS_URL` (Redis — required, not optional; sessions,
 rate limiting, and caching are all Redis-backed with no fallback), `ADMIN_EMAIL`/`ADMIN_PASSWORD`
-(provisioned/synced on every startup).
+(provisioned on first startup; re-synced on later startups only until the admin sets their own password).
 
 ## Architecture
 

@@ -25,8 +25,8 @@ template).
 
 | Variable | Default | Notes |
 |---|---|---|
-| `ADMIN_EMAIL` | `admin@example.com` | Provisioned/synced on **every** startup — the admin user always ends up matching these two values. |
-| `ADMIN_PASSWORD` | `changeme123` | Same. Change it afterwards from the web UI (or by updating this env var and restarting). |
+| `ADMIN_EMAIL` | `admin@example.com` | Provisioned on first startup; synced on later startups only until the admin sets their own password (then the stored password is left alone, so restarts don't force another reset). |
+| `ADMIN_PASSWORD` | `changeme123` | Same. Change it afterwards from the web UI. Updating this env var and restarting re-syncs it only if the admin hasn't yet changed it themselves. |
 
 ## Database
 

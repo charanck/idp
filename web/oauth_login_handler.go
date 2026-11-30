@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -11,6 +12,7 @@ import (
 
 	"controlplane/internal/auth"
 	authmodel "controlplane/internal/model/auth"
+	"controlplane/internal/security"
 	"controlplane/internal/session"
 )
 
@@ -146,13 +148,25 @@ func (h *OAuthLoginHandler) Callback(c echo.Context) error {
 	sess.SetUserID(user.ID.String())
 	h.activity.LogLogin(requestContext(c), user.Email, "OAuth login via "+provider.Name)
 
-	if user.ForcePasswordReset {
+	// Resume target saved by Login (e.g. the /oauth2/authorize URL of the service
+	// application that started this flow). Popped up front so it is never orphaned.
+	next, _ := sess.PopString("oauth_next_" + provider.ID.String())
+
+	// Only an account with a real password can be forced to change it. SSO-only
+	// accounts (unusable-password sentinel) authenticate through the provider, so a
+	// stale force flag on them must not block the login. When a reset is genuinely
+	// required, carry next along so the flow resumes afterwards.
+	if user.ForcePasswordReset && security.HasUsablePassword(user.Password) {
 		AddFlash(c, "warning", "Please set a password before continuing.")
-		return c.Redirect(http.StatusFound, "/password/change/")
+		target := "/password/change/"
+		if safe := safeNext(c, next, h.cookieDomain); safe != "" {
+			target += "?next=" + url.QueryEscape(safe)
+		}
+		return c.Redirect(http.StatusFound, target)
 	}
 
 	AddFlash(c, "success", "Successfully logged in with "+provider.Name+"!")
-	if next, ok := sess.PopString("oauth_next_" + provider.ID.String()); ok && next != "" {
+	if next != "" {
 		return c.Redirect(http.StatusFound, next)
 	}
 	return c.Redirect(http.StatusFound, postLoginLandingPath(ctx, h.auth, user.ID))

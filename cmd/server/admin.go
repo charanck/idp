@@ -55,15 +55,21 @@ func bootstrapAdmin(gdb *gorm.DB, cfg *appconfig.Config) error {
 	case err != nil:
 		return err
 	default:
-		hashed, hashErr := security.HashPassword(password)
-		if hashErr != nil {
-			return hashErr
-		}
 		user.IsSuperuser = true
 		user.IsStaff = true
 		user.IsActive = true
-		user.Password = hashed
-		user.ForcePasswordReset = true
+		// Only re-sync the password (and force a change) while the admin hasn't
+		// chosen their own yet and ADMIN_PASSWORD differs from what's stored.
+		// Doing it unconditionally made the admin re-prompted to change their
+		// password after every restart, and reverted the one they'd picked.
+		if user.PasswordChangedAt == nil && !security.VerifyPassword(password, user.Password) {
+			hashed, hashErr := security.HashPassword(password)
+			if hashErr != nil {
+				return hashErr
+			}
+			user.Password = hashed
+			user.ForcePasswordReset = true
+		}
 		if saveErr := gdb.Save(&user).Error; saveErr != nil {
 			return saveErr
 		}

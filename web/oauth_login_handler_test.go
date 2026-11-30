@@ -103,8 +103,12 @@ func TestOAuthCallbackHandler_MissingCodeRedirectsToLogin(t *testing.T) {
 // TestOAuthCallbackHandler_NewSSOUserIsNotSentToPasswordChange.
 func TestOAuthCallbackHandler_ForcePasswordResetRedirectsToPasswordChange(t *testing.T) {
 	store := newSessionStore(t)
+	hashed, err := security.HashPassword("s3cret-Passw0rd!")
+	if err != nil {
+		t.Fatal(err)
+	}
 	provider := &authmodel.OAuthProvider{ID: uuid.New(), Name: "Google"}
-	user := &authmodel.User{ID: uuid.New(), Email: "new@example.com", IsActive: true, ForcePasswordReset: true}
+	user := &authmodel.User{ID: uuid.New(), Email: "new@example.com", IsActive: true, ForcePasswordReset: true, Password: hashed}
 	flow := &fakeOAuthFlow{provider: provider, activeProvider: provider, token: &oauth2.Token{AccessToken: "tok"}, userInfo: map[string]any{}, user: user}
 	h := web.NewOAuthLoginHandler(flow, newFakeAuthStore(), &fakeActivityRecorder{}, "")
 
@@ -180,5 +184,70 @@ func TestOAuthCallbackHandler_StateMismatchRedirectsToLogin(t *testing.T) {
 	}
 	if got := rec.Header().Get("Location"); got != "/login/" {
 		t.Fatalf("Location = %q, want /login/", got)
+	}
+}
+
+// A legacy SSO-provisioned user (unusable password, stale force flag) must be
+// sent back to the SP's authorize URL, not the password-change page.
+func TestOAuthCallbackHandler_LegacyForcedSSOUserResumesNext(t *testing.T) {
+	store := newSessionStore(t)
+	provider := &authmodel.OAuthProvider{ID: uuid.New(), Name: "Google"}
+	user := &authmodel.User{ID: uuid.New(), Email: "legacy@example.com", IsActive: true, ForcePasswordReset: true, Password: security.UnusablePassword}
+	flow := &fakeOAuthFlow{provider: provider, activeProvider: provider, token: &oauth2.Token{AccessToken: "tok"}, userInfo: map[string]any{}, user: user}
+	h := web.NewOAuthLoginHandler(flow, newFakeAuthStore(), &fakeActivityRecorder{}, "")
+
+	id := provider.ID.String()
+	const next = "/oauth2/authorize?client_id=x&state=s"
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/oauth/callback/"+id+"/?code=abc&state=abc123", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues(id)
+
+	handler := store.Middleware()(func(c echo.Context) error {
+		session.FromContext(c).Set("oauth_state_"+id, "abc123")
+		session.FromContext(c).Set("oauth_next_"+id, next)
+		return h.Callback(c)
+	})
+	if err := handler(c); err != nil {
+		e.HTTPErrorHandler(err, c)
+	}
+	if got := rec.Header().Get("Location"); got != next {
+		t.Fatalf("Location = %q, want %q", got, next)
+	}
+}
+
+// A genuinely forced reset still goes to /password/change/, carrying next.
+func TestOAuthCallbackHandler_ForcedResetCarriesNext(t *testing.T) {
+	store := newSessionStore(t)
+	hashed, err := security.HashPassword("s3cret-Passw0rd!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &authmodel.OAuthProvider{ID: uuid.New(), Name: "Google"}
+	user := &authmodel.User{ID: uuid.New(), Email: "u@example.com", IsActive: true, ForcePasswordReset: true, Password: hashed}
+	flow := &fakeOAuthFlow{provider: provider, activeProvider: provider, token: &oauth2.Token{AccessToken: "tok"}, userInfo: map[string]any{}, user: user}
+	h := web.NewOAuthLoginHandler(flow, newFakeAuthStore(), &fakeActivityRecorder{}, "")
+
+	id := provider.ID.String()
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/oauth/callback/"+id+"/?code=abc&state=abc123", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues(id)
+
+	handler := store.Middleware()(func(c echo.Context) error {
+		session.FromContext(c).Set("oauth_state_"+id, "abc123")
+		session.FromContext(c).Set("oauth_next_"+id, "/oauth2/authorize?client_id=x")
+		return h.Callback(c)
+	})
+	if err := handler(c); err != nil {
+		e.HTTPErrorHandler(err, c)
+	}
+	want := "/password/change/?next=%2Foauth2%2Fauthorize%3Fclient_id%3Dx"
+	if got := rec.Header().Get("Location"); got != want {
+		t.Fatalf("Location = %q, want %q", got, want)
 	}
 }
