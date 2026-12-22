@@ -51,7 +51,7 @@ type AuthService struct {
 	branding model.BrandingRepository
 
 	// cache/cacheTimeout back the read-through, version-counter-invalidated
-	// caching of ListUsers/ListGroups/ListServiceClients/GetPolicy, mirroring
+	// caching of ListGroups/ListServiceClients/GetPolicy, mirroring
 	// ConfigService's scope-version cache pattern. GetPolicy in particular is
 	// read on every authenticated request via web.AuthMiddleware, so caching
 	// it has outsized impact.
@@ -64,22 +64,15 @@ func NewAuthService(users model.UserRepository, clients model.ServiceClientRepos
 }
 
 const (
-	usersCacheVersionKey    = "authcache:users-version"
 	groupsCacheVersionKey   = "authcache:groups-version"
 	clientsCacheVersionKey  = "authcache:clients-version"
 	policyCacheVersionKey   = "authcache:policy-version"
 	brandingCacheVersionKey = "authcache:branding-version"
 )
 
-// invalidateUsers/Groups/Clients/Policy bump their respective version
+// invalidateGroups/Clients/Policy bump their respective version
 // counter, invalidating every previously cached list/singleton payload for
 // that entity without needing to delete individual keys.
-func (s *AuthService) invalidateUsersCache(ctx context.Context) {
-	if err := s.cache.BumpVersion(ctx, usersCacheVersionKey); err != nil {
-		slog.WarnContext(ctx, "failed to invalidate users cache", "error", err)
-	}
-}
-
 func (s *AuthService) invalidateGroupsCache(ctx context.Context) {
 	if err := s.cache.BumpVersion(ctx, groupsCacheVersionKey); err != nil {
 		slog.WarnContext(ctx, "failed to invalidate groups cache", "error", err)
@@ -183,7 +176,6 @@ func (s *AuthService) RegisterUser(ctx context.Context, email, password, usernam
 	if err := s.assignDefaultGroup(ctx, user.ID); err != nil {
 		return nil, err
 	}
-	s.invalidateUsersCache(ctx)
 	return user, nil
 }
 
@@ -389,24 +381,11 @@ func (s *AuthService) AuthenticateServiceAPIKey(ctx context.Context, apiKey stri
 }
 
 // ListUsers lists users, optionally filtered by a case-insensitive email
-// substring and staff status, ordered newest-first. Read-through cached,
-// invalidated by any user create/update/delete/unlock.
+// substring and staff status, ordered newest-first. Deliberately uncached:
+// lockout and forced-reset state changes on paths that don't go through here,
+// and the admin list must always reflect it.
 func (s *AuthService) ListUsers(ctx context.Context, q string, isStaff *bool) ([]model.User, error) {
-	version, err := s.cache.GetVersion(ctx, usersCacheVersionKey)
-	if err != nil {
-		return s.users.List(ctx, q, isStaff)
-	}
-	cacheKey := fmt.Sprintf("authcache:users:q=%s:staff=%s:v%d", q, boolFilterKey(isStaff), version)
-	if cached, found := cacheGet[[]model.User](ctx, s.cache, cacheKey); found {
-		return cached, nil
-	}
-
-	users, err := s.users.List(ctx, q, isStaff)
-	if err != nil {
-		return nil, err
-	}
-	cacheSet(ctx, s.cache, cacheKey, s.cacheTimeout, users)
-	return users, nil
+	return s.users.List(ctx, q, isStaff)
 }
 
 func boolFilterKey(b *bool) string {
@@ -465,7 +444,6 @@ func (s *AuthService) CreateUserAdmin(ctx context.Context, in CreateUserAdminInp
 	if err := s.assignDefaultGroup(ctx, user.ID); err != nil {
 		return nil, err
 	}
-	s.invalidateUsersCache(ctx)
 	return user, nil
 }
 
@@ -490,7 +468,6 @@ func (s *AuthService) UpdateUserAdmin(ctx context.Context, id uuid.UUID, in Upda
 	if err := s.users.Update(ctx, user); err != nil {
 		return nil, err
 	}
-	s.invalidateUsersCache(ctx)
 	return user, nil
 }
 
@@ -507,7 +484,6 @@ func (s *AuthService) UnlockUser(ctx context.Context, id uuid.UUID) (*model.User
 	if err := s.users.Update(ctx, user); err != nil {
 		return nil, err
 	}
-	s.invalidateUsersCache(ctx)
 	return user, nil
 }
 
@@ -523,7 +499,6 @@ func (s *AuthService) ForceUserPasswordReset(ctx context.Context, id uuid.UUID) 
 	if err := s.users.Update(ctx, user); err != nil {
 		return nil, err
 	}
-	s.invalidateUsersCache(ctx)
 	return user, nil
 }
 
@@ -549,7 +524,6 @@ func (s *AuthService) UpdateOwnProfile(ctx context.Context, userID uuid.UUID, in
 	if err := s.users.Update(ctx, user); err != nil {
 		return nil, err
 	}
-	s.invalidateUsersCache(ctx)
 	return user, nil
 }
 
@@ -562,7 +536,6 @@ func (s *AuthService) DeleteUser(ctx context.Context, id uuid.UUID) (*model.User
 	if err := s.users.Delete(ctx, user); err != nil {
 		return nil, err
 	}
-	s.invalidateUsersCache(ctx)
 	return user, nil
 }
 
