@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -11,6 +12,10 @@ import (
 
 	"controlplane/internal/notification"
 )
+
+// sseHeartbeatInterval is how often an idle stream emits a ": ping" comment.
+// A var (not const) so tests can shorten it.
+var sseHeartbeatInterval = 25 * time.Second
 
 // SessionValidator is the narrow slice of *notification.TokenIssuer that
 // SSEHandler and InAppHandler need.
@@ -50,7 +55,14 @@ func (h *SSEHandler) Stream(c echo.Context) error {
 	w.Header().Set(echo.HeaderContentType, "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
+	// An initial comment gives proxies a body byte right away, and the
+	// periodic ones below keep an idle stream from being dropped by an
+	// idle-timeout in front of us. Clients ignore lines that aren't "data:".
+	if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
+		return nil
+	}
 	// Go's http.ResponseWriter buffers the status line/headers until enough
 	// body data accumulates or Flush is called - without this, a client
 	// waiting on the response (e.g. to confirm the stream is open before
@@ -62,11 +74,19 @@ func (h *SSEHandler) Stream(c echo.Context) error {
 	sub := h.hub.Subscribe(ctx, claims.UserID, claims.ApplicationID)
 	defer sub.Close()
 
+	heartbeat := time.NewTicker(sseHeartbeatInterval)
+	defer heartbeat.Stop()
+
 	ch := sub.Channel()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-heartbeat.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return nil
+			}
+			w.Flush()
 		case msg, ok := <-ch:
 			if !ok {
 				return nil

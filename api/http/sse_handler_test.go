@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,45 @@ func TestStream_FlushesHeadersBeforeFirstEvent(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Stream did not return after context cancellation")
+	}
+}
+
+// TestStream_SendsConnectedAndHeartbeatComments guards the keep-alive that
+// stops an idle-timeout in front of the server from dropping a quiet stream.
+func TestStream_SendsConnectedAndHeartbeatComments(t *testing.T) {
+	defer apihttp.SetSSEHeartbeatInterval(20 * time.Millisecond)()
+
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatalf("miniredis.Run: %v", err)
+	}
+	defer mr.Close()
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+
+	h := apihttp.NewSSEHandler(&fakeSessionValidator{claims: notification.SessionClaims{UserID: "user-1", ApplicationID: uuid.New()}}, &fakeSubscriber{rdb: rdb})
+
+	c, rec := newSSERequest("token")
+	ctx, cancel := context.WithCancel(context.Background())
+	c.SetRequest(c.Request().WithContext(ctx))
+
+	done := make(chan error, 1)
+	go func() { done <- h.Stream(c) }()
+
+	time.Sleep(150 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stream did not return after context cancellation")
+	}
+
+	body := rec.Body.String()
+	if !strings.HasPrefix(body, ": connected\n\n") {
+		t.Fatalf("body should start with connected comment, got %q", body)
+	}
+	if !strings.Contains(body, ": ping\n\n") {
+		t.Fatalf("expected at least one ping comment, got %q", body)
 	}
 }
 
